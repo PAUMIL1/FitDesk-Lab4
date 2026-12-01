@@ -1,6 +1,11 @@
+import json
 import tkinter as tk
+from datetime import date, datetime, timedelta
+from pathlib import Path
 import requests
 from tkinter import messagebox, ttk
+
+DATA_FILE = Path(__file__).with_name("workout_data.json")
 
 
 class FitnessTrackerApp:
@@ -8,8 +13,9 @@ class FitnessTrackerApp:
         self.root = root
         self.root.title("FitDesk — план и журнал тренировок")
         self.root.geometry("850x760")
-        self.weekly_goal = 3
-        self.workouts = []
+        self.data = self._load_data()
+        self.weekly_goal = self.data["weekly_goal"]
+        self.workouts = self.data["workouts"]
         self._create_menu()
         self._create_widgets()
         self._update_progress()
@@ -84,6 +90,7 @@ class FitnessTrackerApp:
 
     def _set_goal(self):
         self.weekly_goal = int(self.goal_entry.get())
+        self._save_data()
         self._update_progress()
 
     def _search_exercises(self):
@@ -120,20 +127,39 @@ class FitnessTrackerApp:
     def _log_workout(self):
         minutes = int(self.minutes_entry.get())
         kind = self.kind_entry.get().strip()
-        self.workouts.append({"kind": kind, "minutes": minutes})
+        self.workouts.append({
+            "kind": kind, "minutes": minutes,
+            "date": date.today().isoformat(),
+        })
+        self._save_data()
         self._update_progress()
 
     def _update_progress(self):
-        count = len(self.workouts)
+        week_start = (date.today() - timedelta(days=6)).isoformat()
+        recent = [item for item in self.workouts if item.get("date", "") >= week_start]
+        count = len(recent)
         percent = min(100, int(count * 100 / max(self.weekly_goal, 1)))
         self.goal_text.config(text=f"Выполнено тренировок: {count} / {self.weekly_goal}")
         self.progress_label.config(text=f"Недельная цель: {percent}%")
         self.progress["value"] = percent
         self.workout_list.delete(0, tk.END)
-        for item in self.workouts:
+        for item in reversed(self.workouts[-10:]):
             self.workout_list.insert(
-                tk.END, f"{item['kind']} — {item['minutes']} мин"
+                tk.END, f"{item.get('date', '')} — {item['kind']} — {item['minutes']} мин"
             )
+
+    def _load_data(self):
+        try:
+            with DATA_FILE.open("r", encoding="utf-8") as file:
+                return json.load(file)
+        except FileNotFoundError:
+            return {"weekly_goal": 3, "workouts": []}
+
+    def _save_data(self):
+        self.data["weekly_goal"] = self.weekly_goal
+        self.data["workouts"] = self.workouts
+        with DATA_FILE.open("w", encoding="utf-8") as file:
+            json.dump(self.data, file, ensure_ascii=False, indent=2)
 
     def _set_size(self, width, height):
         self.root.geometry(f"{width}x{height}")

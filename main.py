@@ -58,6 +58,7 @@ class FitnessTrackerApp:
         self.goal_entry = ttk.Entry(goal, width=8)
         self.goal_entry.insert(0, str(self.weekly_goal))
         self.goal_entry.pack(side=tk.LEFT, padx=5)
+        self.goal_entry.bind("<Return>", lambda _event: self._set_goal())
         ttk.Button(goal, text="Задать цель", command=self._set_goal).pack(side=tk.LEFT)
 
         exercise = ttk.LabelFrame(main, text="Поиск упражнений по API", padding=10)
@@ -66,6 +67,7 @@ class FitnessTrackerApp:
         search_row.pack(fill=tk.X)
         self.search_entry = ttk.Entry(search_row)
         self.search_entry.pack(side=tk.LEFT, fill=tk.X, expand=True)
+        self.search_entry.bind("<Return>", lambda _event: self._search_exercises())
         ttk.Button(
             search_row, text="Найти", command=self._search_exercises
         ).pack(side=tk.LEFT, padx=(8, 0))
@@ -81,6 +83,7 @@ class FitnessTrackerApp:
         ttk.Label(record, text="Минут:").grid(row=0, column=2, padx=(12, 0))
         self.minutes_entry = ttk.Entry(record, width=8)
         self.minutes_entry.grid(row=0, column=3, padx=6)
+        self.minutes_entry.bind("<Return>", lambda _event: self._log_workout())
         ttk.Button(record, text="Сохранить", command=self._log_workout).grid(
             row=0, column=4, padx=(8, 0)
         )

@@ -1,6 +1,6 @@
 import json
 import tkinter as tk
-from datetime import date, datetime, timedelta
+from datetime import date, timedelta
 from pathlib import Path
 import requests
 from tkinter import messagebox, ttk
@@ -35,6 +35,12 @@ class FitnessTrackerApp:
         view_menu.add_command(
             label="Широкое окно", command=lambda: self._set_size(1000, 850)
         )
+        self.resize_enabled = tk.BooleanVar(value=True)
+        view_menu.add_checkbutton(
+            label="Разрешить менять размер", variable=self.resize_enabled,
+            command=self._toggle_resizable,
+        )
+        file_menu.add_command(label="Очистить журнал", command=self._clear_workouts)
         menu.add_cascade(label="Вид", menu=view_menu)
         help_menu = tk.Menu(menu, tearoff=False)
         help_menu.add_command(label="О программе", command=self._show_about)
@@ -88,10 +94,21 @@ class FitnessTrackerApp:
         self.workout_list = tk.Listbox(history, height=8)
         self.workout_list.pack(fill=tk.BOTH, expand=True)
 
+    def _positive_integer(self, value, label, maximum):
+        number = int(value.strip())
+        if number <= 0 or number > maximum:
+            raise ValueError(f"{label}: введите число от 1 до {maximum}.")
+        return number
+
     def _set_goal(self):
-        self.weekly_goal = int(self.goal_entry.get())
-        self._save_data()
-        self._update_progress()
+        try:
+            self.weekly_goal = self._positive_integer(
+                self.goal_entry.get(), "Цель", 14
+            )
+            self._save_data()
+            self._update_progress()
+        except ValueError as error:
+            messagebox.showerror("Некорректная цель", str(error))
 
     def _search_exercises(self):
         query = self.search_entry.get().strip()
@@ -105,11 +122,17 @@ class FitnessTrackerApp:
                 params={"limit": 100}, timeout=8,
             )
             response.raise_for_status()
-            exercises = response.json().get("results", [])
+            payload = response.json()
+            if (
+                not isinstance(payload, dict)
+                or not isinstance(payload.get("results"), list)
+            ):
+                raise ValueError("API вернул данные неизвестного формата.")
+            exercises = payload["results"]
             matches = []
             for exercise in exercises:
-                name = exercise.get("name", "")
-                description = exercise.get("description", "")
+                name = str(exercise.get("name") or "")
+                description = str(exercise.get("description") or "")
                 if query.casefold() in f"{name} {description}".casefold():
                     matches.append((name, description))
             if not matches:
@@ -120,19 +143,29 @@ class FitnessTrackerApp:
                 self.api_result.insert(
                     tk.END, f"{name or 'Упражнение'}\n{clean_description[:220]}\n\n"
                 )
-        except requests.RequestException as error:
+        except (requests.RequestException, ValueError, TypeError, AttributeError) as error:
             messagebox.showerror(
                 "Ошибка API", f"Не удалось получить данные. Проверьте соединение.\n{error}"
             )
+
     def _log_workout(self):
-        minutes = int(self.minutes_entry.get())
-        kind = self.kind_entry.get().strip()
-        self.workouts.append({
-            "kind": kind, "minutes": minutes,
-            "date": date.today().isoformat(),
-        })
-        self._save_data()
-        self._update_progress()
+        try:
+            minutes = self._positive_integer(
+                self.minutes_entry.get(), "Длительность", 600
+            )
+            kind = self.kind_entry.get().strip()
+            if not kind:
+                raise ValueError("Укажите вид тренировки.")
+            self.workouts.append({
+                "kind": kind, "minutes": minutes,
+                "date": date.today().isoformat(),
+            })
+            self._save_data()
+            self.kind_entry.delete(0, tk.END)
+            self.minutes_entry.delete(0, tk.END)
+            self._update_progress()
+        except ValueError as error:
+            messagebox.showerror("Некорректные данные", str(error))
 
     def _update_progress(self):
         week_start = (date.today() - timedelta(days=6)).isoformat()
@@ -151,15 +184,50 @@ class FitnessTrackerApp:
     def _load_data(self):
         try:
             with DATA_FILE.open("r", encoding="utf-8") as file:
-                return json.load(file)
+                saved = json.load(file)
+            if not isinstance(saved, dict):
+                raise ValueError("Ожидался объект JSON.")
+            goal = int(saved.get("weekly_goal", 3))
+            workouts = saved.get("workouts", [])
+            if not 1 <= goal <= 14 or not isinstance(workouts, list):
+                raise ValueError("Неверная структура файла.")
+            required = {"kind", "minutes", "date"}
+            invalid_record = any(
+                not isinstance(item, dict)
+                or not required.issubset(item)
+                or not isinstance(item.get("kind"), str)
+                or not isinstance(item.get("minutes"), int)
+                or not isinstance(item.get("date"), str)
+                for item in workouts
+            )
+            if invalid_record:
+                raise ValueError("Неверная запись тренировки.")
+            return {"weekly_goal": goal, "workouts": workouts}
         except FileNotFoundError:
+            return {"weekly_goal": 3, "workouts": []}
+        except (OSError, TypeError, KeyError, ValueError) as error:
+            messagebox.showwarning("Файл данных", f"Не удалось прочитать данные: {error}")
             return {"weekly_goal": 3, "workouts": []}
 
     def _save_data(self):
         self.data["weekly_goal"] = self.weekly_goal
         self.data["workouts"] = self.workouts
-        with DATA_FILE.open("w", encoding="utf-8") as file:
-            json.dump(self.data, file, ensure_ascii=False, indent=2)
+        try:
+            with DATA_FILE.open("w", encoding="utf-8") as file:
+                json.dump(self.data, file, ensure_ascii=False, indent=2)
+        except OSError as error:
+            messagebox.showerror("Сохранение", f"Не удалось записать файл: {error}")
+
+    def _toggle_resizable(self):
+        allowed = self.resize_enabled.get()
+        self.root.resizable(allowed, allowed)
+
+    def _clear_workouts(self):
+        if not messagebox.askyesno("Очистить журнал", "Удалить все записи о тренировках?"):
+            return
+        self.workouts.clear()
+        self._save_data()
+        self._update_progress()
 
     def _set_size(self, width, height):
         self.root.geometry(f"{width}x{height}")

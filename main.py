@@ -1,4 +1,5 @@
 import tkinter as tk
+import requests
 from tkinter import messagebox, ttk
 
 
@@ -87,11 +88,35 @@ class FitnessTrackerApp:
 
     def _search_exercises(self):
         query = self.search_entry.get().strip()
+        if not query:
+            messagebox.showwarning("Поиск", "Введите название упражнения.")
+            return
         self.api_result.delete("1.0", tk.END)
-        self.api_result.insert(
-            tk.END, f"Поиск упражнений по запросу «{query}» появится на следующем этапе."
-        )
-
+        try:
+            response = requests.get(
+                "https://wger.de/api/v2/exerciseinfo/",
+                params={"limit": 100}, timeout=8,
+            )
+            response.raise_for_status()
+            exercises = response.json().get("results", [])
+            matches = []
+            for exercise in exercises:
+                name = exercise.get("name", "")
+                description = exercise.get("description", "")
+                if query.casefold() in f"{name} {description}".casefold():
+                    matches.append((name, description))
+            if not matches:
+                self.api_result.insert(tk.END, "Упражнения не найдены.")
+                return
+            for name, description in matches[:5]:
+                clean_description = description.replace("<p>", "").replace("</p>", " ")
+                self.api_result.insert(
+                    tk.END, f"{name or 'Упражнение'}\n{clean_description[:220]}\n\n"
+                )
+        except requests.RequestException as error:
+            messagebox.showerror(
+                "Ошибка API", f"Не удалось получить данные. Проверьте соединение.\n{error}"
+            )
     def _log_workout(self):
         minutes = int(self.minutes_entry.get())
         kind = self.kind_entry.get().strip()
